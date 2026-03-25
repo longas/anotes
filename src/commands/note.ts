@@ -1,5 +1,14 @@
 import type { Command } from "commander";
-import { htmlToMarkdown, markdownToHtml } from "../lib/html.js";
+import {
+	resolveChecklist,
+	withChecklistPreservation,
+} from "../lib/checklist.js";
+import {
+	applyChecklistState,
+	htmlToMarkdown,
+	markdownToHtml,
+	parseMarkdownChecklists,
+} from "../lib/html.js";
 import {
 	appendNote,
 	countNotes,
@@ -72,6 +81,10 @@ export function registerNoteCommand(program: Command): void {
 					readNote({ name, folder: opts.folder }),
 				);
 				result.body = htmlToMarkdown(result.body);
+				const checklistItems = resolveChecklist(result.id);
+				if (checklistItems) {
+					result.body = applyChecklistState(result.body, checklistItems);
+				}
 				output(result);
 			} catch (e: unknown) {
 				fail(errorMessage(e));
@@ -85,9 +98,13 @@ export function registerNoteCommand(program: Command): void {
 		.option("--body <markdown>", "Note body (Markdown)")
 		.action(async (name: string, opts) => {
 			try {
-				const body = opts.body ? markdownToHtml(opts.body) : undefined;
-				const result = await runJxa(
-					createNote({ name, folder: opts.folder, body }),
+				const md = opts.body ?? "";
+				const body = md ? markdownToHtml(md) : undefined;
+				const newItems = parseMarkdownChecklists(md);
+				const result = await withChecklistPreservation(null, newItems, () =>
+					runJxa<{ id: string }>(
+						createNote({ name, folder: opts.folder, body }),
+					),
 				);
 				output(result);
 			} catch (e: unknown) {
@@ -102,9 +119,14 @@ export function registerNoteCommand(program: Command): void {
 		.requiredOption("--body <markdown>", "New body (Markdown)")
 		.action(async (name: string, opts) => {
 			try {
-				const body = markdownToHtml(opts.body);
-				const result = await runJxa(
-					editNote({ name, folder: opts.folder, body }),
+				const info = await runJxa<{ id: string }>(
+					noteInfo({ name, folder: opts.folder }),
+				);
+				const md = opts.body as string;
+				const body = markdownToHtml(md);
+				const newItems = parseMarkdownChecklists(md);
+				const result = await withChecklistPreservation(info.id, newItems, () =>
+					runJxa<{ id: string }>(editNote({ name, folder: opts.folder, body })),
 				);
 				output(result);
 			} catch (e: unknown) {
@@ -119,9 +141,16 @@ export function registerNoteCommand(program: Command): void {
 		.requiredOption("--body <markdown>", "Content to append (Markdown)")
 		.action(async (name: string, opts) => {
 			try {
-				const body = markdownToHtml(opts.body);
-				const result = await runJxa(
-					appendNote({ name, folder: opts.folder, body }),
+				const info = await runJxa<{ id: string }>(
+					noteInfo({ name, folder: opts.folder }),
+				);
+				const md = opts.body as string;
+				const body = markdownToHtml(md);
+				const newItems = parseMarkdownChecklists(md);
+				const result = await withChecklistPreservation(info.id, newItems, () =>
+					runJxa<{ id: string }>(
+						appendNote({ name, folder: opts.folder, body }),
+					),
 				);
 				output(result);
 			} catch (e: unknown) {
@@ -136,9 +165,16 @@ export function registerNoteCommand(program: Command): void {
 		.requiredOption("--body <markdown>", "Content to prepend (Markdown)")
 		.action(async (name: string, opts) => {
 			try {
-				const body = markdownToHtml(opts.body);
-				const result = await runJxa(
-					prependNote({ name, folder: opts.folder, body }),
+				const info = await runJxa<{ id: string }>(
+					noteInfo({ name, folder: opts.folder }),
+				);
+				const md = opts.body as string;
+				const body = markdownToHtml(md);
+				const newItems = parseMarkdownChecklists(md);
+				const result = await withChecklistPreservation(info.id, newItems, () =>
+					runJxa<{ id: string }>(
+						prependNote({ name, folder: opts.folder, body }),
+					),
 				);
 				output(result);
 			} catch (e: unknown) {
