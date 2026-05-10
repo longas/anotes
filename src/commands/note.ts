@@ -1,5 +1,6 @@
 import type { Command } from "commander";
 import {
+	hasFda,
 	resolveChecklist,
 	withChecklistPreservation,
 } from "../lib/checklist.js";
@@ -99,8 +100,11 @@ export function registerNoteCommand(program: Command): void {
 		.action(async (name: string, opts) => {
 			try {
 				const md = opts.body ?? "";
-				const body = md ? markdownToHtml(md) : undefined;
-				const newItems = parseMarkdownChecklists(md);
+				const fda = hasFda();
+				const body = md
+					? markdownToHtml(md, { keepCheckboxes: !fda })
+					: undefined;
+				const newItems = fda ? parseMarkdownChecklists(md) : [];
 				const result = await withChecklistPreservation(null, newItems, () =>
 					runJxa<{ id: string }>(
 						createNote({ name, folder: opts.folder, body }),
@@ -123,8 +127,9 @@ export function registerNoteCommand(program: Command): void {
 					noteInfo({ name, folder: opts.folder }),
 				);
 				const md = opts.body as string;
-				const body = markdownToHtml(md);
-				const newItems = parseMarkdownChecklists(md);
+				const fda = hasFda();
+				const body = markdownToHtml(md, { keepCheckboxes: !fda });
+				const newItems = fda ? parseMarkdownChecklists(md) : [];
 				const result = await withChecklistPreservation(info.id, newItems, () =>
 					runJxa<{ id: string }>(editNote({ name, folder: opts.folder, body })),
 				);
@@ -145,8 +150,9 @@ export function registerNoteCommand(program: Command): void {
 					noteInfo({ name, folder: opts.folder }),
 				);
 				const md = opts.body as string;
-				const body = markdownToHtml(md);
-				const newItems = parseMarkdownChecklists(md);
+				const fda = hasFda();
+				const body = markdownToHtml(md, { keepCheckboxes: !fda });
+				const newItems = fda ? parseMarkdownChecklists(md) : [];
 				const result = await withChecklistPreservation(info.id, newItems, () =>
 					runJxa<{ id: string }>(
 						appendNote({ name, folder: opts.folder, body }),
@@ -169,8 +175,9 @@ export function registerNoteCommand(program: Command): void {
 					noteInfo({ name, folder: opts.folder }),
 				);
 				const md = opts.body as string;
-				const body = markdownToHtml(md);
-				const newItems = parseMarkdownChecklists(md);
+				const fda = hasFda();
+				const body = markdownToHtml(md, { keepCheckboxes: !fda });
+				const newItems = fda ? parseMarkdownChecklists(md) : [];
 				const result = await withChecklistPreservation(info.id, newItems, () =>
 					runJxa<{ id: string }>(
 						prependNote({ name, folder: opts.folder, body }),

@@ -61,6 +61,14 @@ function getDbPath(): string | null {
 }
 
 /**
+ * Check whether Full Disk Access is available (i.e. we can read the NoteStore).
+ * Exported so callers can decide whether to use protobuf patching or HTML fallback.
+ */
+export function hasFda(): boolean {
+	return getDbPath() !== null;
+}
+
+/**
  * Extract the Z_PK integer from a CoreData note ID.
  */
 function extractPk(noteId: string): string | null {
@@ -271,6 +279,15 @@ function buildChecklistParagraphStyle(
 }
 
 /**
+ * Collapse all whitespace (including non-breaking spaces \u00A0, \u2007, \u202F)
+ * into single ASCII spaces and trim, so that pre-write and post-write text
+ * can be compared reliably despite Apple Notes whitespace normalization.
+ */
+function normalizeWs(s: string): string {
+	return s.replace(/[\s\u00A0\u2007\u202F]+/g, " ").trim();
+}
+
+/**
  * Build a map of lineIdx → checklist target for lines that need patching.
  */
 function buildChecklistTargetMap(
@@ -280,13 +297,14 @@ function buildChecklistTargetMap(
 ): Map<number, { done: boolean; uuid: Uint8Array }> {
 	const targets = new Map<number, { done: boolean; uuid: Uint8Array }>();
 
-	// Pre-write items by text (consumed in order for duplicates)
+	// Pre-write items by normalized text (consumed in order for duplicates)
 	const preWriteByText = new Map<string, ChecklistItemFull[]>();
 	if (preWriteItems) {
 		for (const item of preWriteItems) {
-			const list = preWriteByText.get(item.text) ?? [];
+			const key = normalizeWs(item.text);
+			const list = preWriteByText.get(key) ?? [];
 			list.push(item);
-			preWriteByText.set(item.text, list);
+			preWriteByText.set(key, list);
 		}
 	}
 
@@ -296,7 +314,8 @@ function buildChecklistTargetMap(
 		const text = lines[i];
 		if (!text) continue;
 
-		const preMatch = preWriteByText.get(text);
+		const normalized = normalizeWs(text);
+		const preMatch = preWriteByText.get(normalized);
 		if (preMatch && preMatch.length > 0) {
 			const original = preMatch.shift();
 			if (original) {
@@ -305,7 +324,9 @@ function buildChecklistTargetMap(
 			}
 		}
 
-		const newIdx = newItemQueue.findIndex((item) => item.text === text);
+		const newIdx = newItemQueue.findIndex(
+			(item) => normalizeWs(item.text) === normalized,
+		);
 		if (newIdx >= 0) {
 			const item = newItemQueue.splice(newIdx, 1)[0];
 			targets.set(i, { done: item.done, uuid: cryptoRandomBytes(16) });
@@ -495,6 +516,22 @@ function patchChecklistState(
 // --- Notes process management ---
 
 /**
+ * Gracefully quit Notes.app (SIGTERM) so Core Data flushes in-memory
+ * state to SQLite before exiting.
+ */
+function gracefulQuitNotes(): void {
+	try {
+		execSync("osascript -e 'tell application \"Notes\" to quit' 2>/dev/null", {
+			encoding: "utf8",
+			timeout: 5000,
+			stdio: ["pipe", "pipe", "pipe"],
+		});
+	} catch {
+		// Notes may not be running — that's fine
+	}
+}
+
+/**
  * Hard-kill Notes.app to prevent Core Data from flushing its in-memory
  * cache back to SQLite (which would overwrite our protobuf patch).
  * Uses SIGKILL (-9) so Notes has no chance to write.
@@ -548,8 +585,10 @@ export async function withChecklistPreservation<T extends { id: string }>(
 	if (noteId) {
 		try {
 			preWriteItems = snapshotChecklist(noteId);
-		} catch {
-			// No FDA or other issue — proceed without snapshot
+		} catch (e) {
+			console.error(
+				`[checklist] snapshot failed for ${noteId}: ${e instanceof Error ? e.message : e}`,
+			);
 		}
 	}
 
@@ -571,6 +610,11 @@ export async function withChecklistPreservation<T extends { id: string }>(
 		try {
 			const pk = result ? extractPk(result.id) : prePk;
 			if (pk) {
+				// Step 1: Gracefully quit Notes so Core Data flushes to SQLite
+				gracefulQuitNotes();
+				await new Promise((resolve) => setTimeout(resolve, 1500));
+
+				// Step 2: Read the now-flushed protobuf
 				const freshProtobuf = readNoteProtobuf(pk);
 				if (freshProtobuf) {
 					const patched = patchChecklistState(
@@ -579,16 +623,34 @@ export async function withChecklistPreservation<T extends { id: string }>(
 						newChecklistItems,
 					);
 					if (patched) {
+						// Step 3: SIGKILL any Notes remnant to prevent re-flush
 						killNotes();
 						const written = writeNoteProtobuf(pk, patched);
 						if (written) {
 							relaunchNotes();
+						} else {
+							console.error("[checklist] writeNoteProtobuf failed");
 						}
+					} else {
+						console.error(
+							`[checklist] patchChecklistState returned null — no targets matched (pre-write items: ${preWriteItems?.length ?? 0}, new items: ${newChecklistItems.length})`,
+						);
+						// Relaunch Notes since we quit it but couldn't patch
+						relaunchNotes();
 					}
+				} else {
+					console.error(
+						"[checklist] readNoteProtobuf returned null post-write",
+					);
+					relaunchNotes();
 				}
+			} else {
+				console.error("[checklist] no PK available for post-write patching");
 			}
-		} catch {
-			// Silent fallback — the JXA write already succeeded
+		} catch (e) {
+			console.error(
+				`[checklist] post-write patching failed: ${e instanceof Error ? e.message : e}`,
+			);
 		}
 	}
 

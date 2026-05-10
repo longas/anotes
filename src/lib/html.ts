@@ -75,10 +75,19 @@ function stripCheckboxSyntax(md: string): string {
  * Convert Markdown to HTML suitable for Apple Notes.
  * Inserts <br> between block elements since Apple Notes
  * doesn't render CSS margins between blocks.
- * Strips checkbox syntax — checklist state is handled via SQLite protobuf patching.
+ *
+ * When `keepCheckboxes` is false (default), strips checkbox syntax because
+ * checklist state is handled via SQLite protobuf patching.
+ * When `keepCheckboxes` is true, preserves `[x]`/`[ ]` so `marked` emits
+ * `<input type="checkbox">` elements — used as fallback when Full Disk
+ * Access is unavailable and protobuf patching can't run.
  */
-export function markdownToHtml(md: string): string {
-	const html = marked.parse(stripCheckboxSyntax(md), {
+export function markdownToHtml(
+	md: string,
+	{ keepCheckboxes = false }: { keepCheckboxes?: boolean } = {},
+): string {
+	const source = keepCheckboxes ? md : stripCheckboxSyntax(md);
+	const html = marked.parse(source, {
 		async: false,
 	}) as string;
 	// Add spacing between block elements, but not before lists
